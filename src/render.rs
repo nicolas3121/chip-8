@@ -1,8 +1,17 @@
 use bytemuck::{Pod, Zeroable};
 use std::sync::Arc;
-use wgpu::util::DeviceExt;
+use wgpu::{util::DeviceExt, wgc::pipeline};
 
 use winit::window::Window;
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct Sprite {
+    u: [u8; 4], // u32
+    v: [u8; 4], // u32
+    data: [u8; 15],
+    _padding: [u8; 9],
+}
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -46,6 +55,8 @@ const INDICES: [u16; 6] = [0, 1, 2, 2, 3, 0];
 
 const ASPECT_RATIO: f32 = 2.0;
 
+const TEXTURE_DIMS: (u32, u32) = (64, 32);
+
 const IDENTITY: [[f32; 4]; 4] = [
     [1.0, 0.0, 0.0, 0.0],
     [0.0, 1.0, 0.0, 0.0],
@@ -79,9 +90,10 @@ impl AspectRatioUniform {
 
 pub struct State {
     // order important surface needs to be dropped before window
-    surface: wgpu::Surface<'static>,
     device: wgpu::Device,
     queue: wgpu::Queue,
+    // Render
+    surface: wgpu::Surface<'static>,
     size: winit::dpi::PhysicalSize<u32>,
     surface_format: wgpu::TextureFormat,
     render_pipeline: wgpu::RenderPipeline,
@@ -92,11 +104,24 @@ pub struct State {
     aspect_ratio_uniform: AspectRatioUniform,
     aspect_ratio_buffer: wgpu::Buffer,
     aspect_ratio_bind_group: wgpu::BindGroup,
+    // Compute
+    storage_texture: wgpu::Texture,
+    storage_texture_view: wgpu::TextureView,
+    render_bind_group_layout: wgpu::BindGroupLayout,
+    render_bind_group: wgpu::BindGroup,
+    compute_bind_group_layout: wgpu::BindGroupLayout,
+    compute_bind_group: wgpu::BindGroup,
+    compute_pipeline: wgpu::ComputePipeline,
+    // input_buffer: wgpu::Buffer,
+    // output_buffer: wgpu::Buffer,
+    // download_buffer: wgpu::Buffer,
+    // Window
     window: Arc<Window>,
 }
 
 impl State {
     pub async fn new(window: Arc<Window>) -> State {
+        // Setup
         let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor::default());
         let adapter = instance
             .request_adapter(&wgpu::RequestAdapterOptions::default())
@@ -106,6 +131,8 @@ impl State {
             .request_device(&wgpu::DeviceDescriptor::default())
             .await
             .unwrap();
+
+        // Render
 
         let size = window.inner_size();
 
@@ -148,14 +175,80 @@ impl State {
             label: Some("aspect_ratio_bind_group"),
         });
 
-        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("Shader"),
-            source: wgpu::ShaderSource::Wgsl(include_str!("shader.wgsl").into()),
+        let storage_texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: None,
+            size: wgpu::Extent3d {
+                width: TEXTURE_DIMS.0,
+                height: TEXTURE_DIMS.1,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::R32Uint,
+            usage: wgpu::TextureUsages::STORAGE_BINDING,
+            view_formats: &[],
+        });
+
+        let storage_texture_view =
+            storage_texture.create_view(&wgpu::TextureViewDescriptor::default());
+
+        let render_bind_group_layout =
+            device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("Storage Texture Render bind group layout"),
+                entries: &[wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::StorageTexture {
+                        access: wgpu::StorageTextureAccess::ReadOnly,
+                        format: wgpu::TextureFormat::R32Uint,
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                    },
+                    count: None,
+                }],
+            });
+
+        let render_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: None,
+            layout: &render_bind_group_layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: wgpu::BindingResource::TextureView(&storage_texture_view),
+            }],
+        });
+
+        let compute_bind_group_layout =
+            device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("Storage Texture Render bind group layout"),
+                entries: &[wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::StorageTexture {
+                        access: wgpu::StorageTextureAccess::ReadWrite,
+                        format: wgpu::TextureFormat::R32Uint,
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                    },
+                    count: None,
+                }],
+            });
+
+        let compute_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: None,
+            layout: &compute_bind_group_layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: wgpu::BindingResource::TextureView(&storage_texture_view),
+            }],
+        });
+
+        let render_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("Render Shader"),
+            source: wgpu::ShaderSource::Wgsl(include_str!("render.wgsl").into()),
         });
 
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: None,
-            bind_group_layouts: &[&aspect_ratio_bind_group_layout],
+            bind_group_layouts: &[&render_bind_group_layout, &aspect_ratio_bind_group_layout],
             push_constant_ranges: &[],
         });
 
@@ -163,13 +256,13 @@ impl State {
             label: None,
             layout: Some(&pipeline_layout),
             vertex: wgpu::VertexState {
-                module: &shader,
+                module: &render_shader,
                 entry_point: Some("vs_main"),
                 compilation_options: Default::default(),
                 buffers: &[Vertex::desc()],
             },
             fragment: Some(wgpu::FragmentState {
-                module: &shader,
+                module: &render_shader,
                 entry_point: Some("fs_main"),
                 compilation_options: Default::default(),
                 targets: &[Some(surface_format.into())],
@@ -198,6 +291,31 @@ impl State {
 
         let num_indices = INDICES.len() as u32;
 
+        // Compute
+
+        let compute_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("Compute Shader"),
+            source: wgpu::ShaderSource::Wgsl(include_str!("compute.wgsl").into()),
+        });
+
+        let compute_pipeline_layout =
+            device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: None,
+                bind_group_layouts: &[&compute_bind_group_layout],
+                push_constant_ranges: &[],
+            });
+
+        let compute_pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: None,
+            layout: Some(&compute_pipeline_layout),
+            module: &compute_shader,
+            entry_point: Some("main"),
+            compilation_options: Default::default(),
+            cache: None,
+        });
+
+        // Create State
+
         let state = State {
             window,
             device,
@@ -213,6 +331,13 @@ impl State {
             aspect_ratio_uniform,
             aspect_ratio_buffer,
             aspect_ratio_bind_group,
+            storage_texture,
+            storage_texture_view,
+            render_bind_group_layout,
+            render_bind_group,
+            compute_bind_group_layout,
+            compute_bind_group,
+            compute_pipeline,
         };
 
         // Configure surface for the first time
@@ -274,6 +399,15 @@ impl State {
 
         let mut encoder = self.device.create_command_encoder(&Default::default());
         {
+            let mut compute_pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: None,
+                timestamp_writes: None,
+            });
+            compute_pass.set_bind_group(0, &self.compute_bind_group, &[]);
+            compute_pass.set_pipeline(&self.compute_pipeline);
+            compute_pass.dispatch_workgroups(8, 4, 1);
+        }
+        {
             let mut render_pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: None,
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -291,7 +425,8 @@ impl State {
             });
 
             render_pass.set_pipeline(&self.render_pipeline);
-            render_pass.set_bind_group(0, &self.aspect_ratio_bind_group, &[]);
+            render_pass.set_bind_group(0, &self.render_bind_group, &[]);
+            render_pass.set_bind_group(1, &self.aspect_ratio_bind_group, &[]);
             render_pass.set_index_buffer(self.index_buffer.slice(..), wgpu::IndexFormat::Uint16);
             render_pass.set_vertex_buffer(0, self.vertex_buffer.slice(..));
             render_pass.draw_indexed(0..self.num_indices, 0, 0..1);

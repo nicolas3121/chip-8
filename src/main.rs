@@ -1,5 +1,5 @@
 mod app;
-mod graphics;
+mod render;
 use app::App;
 
 use winit::event_loop::{ControlFlow, EventLoop};
