@@ -1,0 +1,3 @@
+http://devernay.free.fr/hacks/chip8/C8TECH10.HTM
+https://github.com/Timendus/chip8-test-suite?tab=readme-ov-file
+
