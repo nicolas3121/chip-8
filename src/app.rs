@@ -1,6 +1,6 @@
+use crate::graphics::State;
 use std::sync::Arc;
 
-use crate::graphics::State;
 use winit::{
     application::ApplicationHandler,
     event::WindowEvent,
@@ -49,4 +49,3 @@ impl ApplicationHandler for App {
         }
     }
 }
-

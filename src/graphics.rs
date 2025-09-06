@@ -1,47 +1,98 @@
+use bytemuck::{Pod, Zeroable};
 use std::sync::Arc;
 use wgpu::util::DeviceExt;
-use winit::window::Window;
-mod orthographic;
-mod vertex;
-use orthographic::{Orthographic, OrthographicUniform};
-use vertex::Vertex;
 
-const VERTICES: &[Vertex] = &[
-    Vertex {
-        position: [-1.0, 1.0, 0.0],
-        tex_coords: [0.0, 0.0],
-    },
-    Vertex {
-        position: [-1.0, -1.0, 0.0],
-        tex_coords: [0.0, 1.0],
-    },
-    Vertex {
-        position: [1.0, -1.0, 0.0],
-        tex_coords: [1.0, 1.0],
-    },
-    Vertex {
-        position: [1.0, 1.0, 0.0],
-        tex_coords: [1.0, 0.0],
-    },
+use winit::window::Window;
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct Vertex {
+    pos: [f32; 3],
+    tex_coord: [f32; 2],
+}
+
+impl Vertex {
+    const fn new(pos: [f32; 3], tex_coord: [f32; 2]) -> Vertex {
+        Vertex { pos, tex_coord }
+    }
+    fn desc() -> wgpu::VertexBufferLayout<'static> {
+        wgpu::VertexBufferLayout {
+            array_stride: size_of::<Vertex>() as wgpu::BufferAddress,
+            step_mode: wgpu::VertexStepMode::Vertex,
+            attributes: &[
+                wgpu::VertexAttribute {
+                    format: wgpu::VertexFormat::Float32x3,
+                    offset: 0,
+                    shader_location: 0,
+                },
+                wgpu::VertexAttribute {
+                    format: wgpu::VertexFormat::Float32x2,
+                    offset: size_of::<[f32; 3]>() as wgpu::BufferAddress,
+                    shader_location: 1,
+                },
+            ],
+        }
+    }
+}
+
+const VERTICES: [Vertex; 4] = [
+    Vertex::new([-1.0, 1.0, 0.0], [0.0, 0.0]),
+    Vertex::new([-1.0, -1.0, 0.0], [0.0, 1.0]),
+    Vertex::new([1.0, -1.0, 0.0], [1.0, 1.0]),
+    Vertex::new([1.0, 1.0, 0.0], [1.0, 0.0]),
 ];
 
-const INDICES: &[u16] = &[0, 1, 2, 2, 3, 0];
+const INDICES: [u16; 6] = [0, 1, 2, 2, 3, 0];
+
+const ASPECT_RATIO: f32 = 2.0;
+
+const IDENTITY: [[f32; 4]; 4] = [
+    [1.0, 0.0, 0.0, 0.0],
+    [0.0, 1.0, 0.0, 0.0],
+    [0.0, 0.0, 1.0, 0.0],
+    [0.0, 0.0, 0.0, 1.0],
+];
+
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Pod, Zeroable)]
+struct AspectRatioUniform {
+    matrix: [[f32; 4]; 4],
+}
+
+impl AspectRatioUniform {
+    fn new() -> Self {
+        Self { matrix: IDENTITY }
+    }
+    fn update(&mut self, aspect_ratio: f32, width: f32, height: f32) {
+        let actual_aspect_ratio = width / height;
+        let mut res = IDENTITY;
+        if actual_aspect_ratio >= aspect_ratio {
+            res[0][0] = aspect_ratio / actual_aspect_ratio;
+            // res[1][1] = 1.0;
+        } else {
+            // res[0][0] = 1.0;
+            res[1][1] = actual_aspect_ratio / aspect_ratio;
+        }
+        self.matrix = res;
+    }
+}
 
 pub struct State {
-    window: Arc<Window>,
+    // order important surface needs to be dropped before window
+    surface: wgpu::Surface<'static>,
     device: wgpu::Device,
     queue: wgpu::Queue,
     size: winit::dpi::PhysicalSize<u32>,
-    surface: wgpu::Surface<'static>,
     surface_format: wgpu::TextureFormat,
     render_pipeline: wgpu::RenderPipeline,
     vertex_buffer: wgpu::Buffer,
     index_buffer: wgpu::Buffer,
     num_indices: u32,
-    orthographic: Orthographic,
-    orthographic_uniform: OrthographicUniform,
-    orthographic_buffer: wgpu::Buffer,
-    orthographic_bind_group: wgpu::BindGroup,
+    aspect_ratio: f32,
+    aspect_ratio_uniform: AspectRatioUniform,
+    aspect_ratio_buffer: wgpu::Buffer,
+    aspect_ratio_bind_group: wgpu::BindGroup,
+    window: Arc<Window>,
 }
 
 impl State {
@@ -62,31 +113,18 @@ impl State {
         let cap = surface.get_capabilities(&adapter);
         let surface_format = cap.formats[0];
 
-        let vertex_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("Vertex Buffer"),
-            contents: bytemuck::cast_slice(VERTICES),
-            usage: wgpu::BufferUsages::VERTEX,
-        });
+        let aspect_ratio = ASPECT_RATIO;
 
-        let index_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("Index Buffer"),
-            contents: bytemuck::cast_slice(INDICES),
-            usage: wgpu::BufferUsages::INDEX,
-        });
-        let num_indices = INDICES.len() as u32;
+        let mut aspect_ratio_uniform = AspectRatioUniform::new();
+        aspect_ratio_uniform.update(aspect_ratio, size.width as f32, size.height as f32);
 
-        let orthographic = Orthographic { aspect: 2.0 };
-        let mut orthographic_uniform = OrthographicUniform {
-            view_aff: orthographic.build_view_affine_matrix(size),
-        };
-
-        let orthographic_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("Orthographic Buffer"),
-            contents: bytemuck::cast_slice(&[orthographic_uniform]),
+        let aspect_ratio_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("Aspect Ratio Buffer"),
+            contents: bytemuck::cast_slice(&[aspect_ratio_uniform]),
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
         });
 
-        let orthographic_bind_group_layout =
+        let aspect_ratio_bind_group_layout =
             device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
                 entries: &[wgpu::BindGroupLayoutEntry {
                     binding: 0,
@@ -98,16 +136,16 @@ impl State {
                     },
                     count: None,
                 }],
-                label: Some("orthographic_bind_group_layout"),
+                label: Some("aspect_ratio_bind_group_layout"),
             });
 
-        let orthographic_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            layout: &orthographic_bind_group_layout,
+        let aspect_ratio_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            layout: &aspect_ratio_bind_group_layout,
             entries: &[wgpu::BindGroupEntry {
                 binding: 0,
-                resource: orthographic_buffer.as_entire_binding(),
+                resource: aspect_ratio_buffer.as_entire_binding(),
             }],
-            label: Some("orthographic_bind_group"),
+            label: Some("aspect_ratio_bind_group"),
         });
 
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -115,57 +153,50 @@ impl State {
             source: wgpu::ShaderSource::Wgsl(include_str!("shader.wgsl").into()),
         });
 
-        let render_pipeline_layout =
-            device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-                label: Some("Render Pipleine Layout"),
-                bind_group_layouts: &[],
-                push_constant_ranges: &[],
-            });
+        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: None,
+            bind_group_layouts: &[&aspect_ratio_bind_group_layout],
+            push_constant_ranges: &[],
+        });
 
         let render_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("Render Pipeline"),
-            layout: Some(&render_pipeline_layout),
+            label: None,
+            layout: Some(&pipeline_layout),
             vertex: wgpu::VertexState {
                 module: &shader,
                 entry_point: Some("vs_main"),
+                compilation_options: Default::default(),
                 buffers: &[Vertex::desc()],
-                compilation_options: wgpu::PipelineCompilationOptions::default(),
             },
             fragment: Some(wgpu::FragmentState {
                 module: &shader,
                 entry_point: Some("fs_main"),
-                targets: &[Some(wgpu::ColorTargetState {
-                    format: surface_format,
-                    blend: Some(wgpu::BlendState {
-                        color: wgpu::BlendComponent::REPLACE,
-                        alpha: wgpu::BlendComponent::REPLACE,
-                    }),
-                    write_mask: wgpu::ColorWrites::ALL,
-                })],
-                compilation_options: wgpu::PipelineCompilationOptions::default(),
+                compilation_options: Default::default(),
+                targets: &[Some(surface_format.into())],
             }),
             primitive: wgpu::PrimitiveState {
-                topology: wgpu::PrimitiveTopology::TriangleList,
-                strip_index_format: None,
-                front_face: wgpu::FrontFace::Ccw,
                 cull_mode: Some(wgpu::Face::Back),
-                // Setting this to anything other than Fill requires Features::NON_FILL_POLYGON_MODE
-                polygon_mode: wgpu::PolygonMode::Fill,
-                // Requires Features::DEPTH_CLIP_CONTROL
-                unclipped_depth: false,
-                // Requires Features::CONSERVATIVE_RASTERIZATION
-                conservative: false,
+                ..Default::default()
             },
             depth_stencil: None,
-            multisample: wgpu::MultisampleState {
-                count: 1,
-                mask: !0,
-                alpha_to_coverage_enabled: false,
-            },
+            multisample: wgpu::MultisampleState::default(),
             multiview: None,
             cache: None,
         });
 
+        let vertex_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("Vertex Buffer"),
+            contents: bytemuck::cast_slice(&VERTICES),
+            usage: wgpu::BufferUsages::VERTEX,
+        });
+
+        let index_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("Index Buffer"),
+            contents: bytemuck::cast_slice(&INDICES),
+            usage: wgpu::BufferUsages::INDEX,
+        });
+
+        let num_indices = INDICES.len() as u32;
 
         let state = State {
             window,
@@ -174,14 +205,14 @@ impl State {
             size,
             surface,
             surface_format,
+            render_pipeline,
             vertex_buffer,
             index_buffer,
             num_indices,
-            render_pipeline,
-            orthographic,
-            orthographic_uniform,
-            orthographic_buffer,
-            orthographic_bind_group,
+            aspect_ratio,
+            aspect_ratio_uniform,
+            aspect_ratio_buffer,
+            aspect_ratio_bind_group,
         };
 
         // Configure surface for the first time
@@ -194,7 +225,7 @@ impl State {
         &self.window
     }
 
-    pub fn configure_surface(&self) {
+    fn configure_surface(&self) {
         let surface_config = wgpu::SurfaceConfiguration {
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
             format: self.surface_format,
@@ -211,17 +242,19 @@ impl State {
 
     pub fn resize(&mut self, new_size: winit::dpi::PhysicalSize<u32>) {
         self.size = new_size;
+        self.aspect_ratio_uniform.update(
+            self.aspect_ratio,
+            new_size.width as f32,
+            new_size.height as f32,
+        );
+        self.queue.write_buffer(
+            &self.aspect_ratio_buffer,
+            0,
+            bytemuck::cast_slice(&[self.aspect_ratio_uniform]),
+        );
 
         // reconfigure the surface
         self.configure_surface();
-
-        // update orthographic transformation
-        self.orthographic_uniform.view_aff = self.orthographic.build_view_affine_matrix(new_size);
-        self.queue.write_buffer(
-            &self.orthographic_buffer,
-            0,
-            bytemuck::cast_slice(&[self.orthographic_uniform]),
-        );
     }
 
     pub fn render(&mut self) {
@@ -239,10 +272,7 @@ impl State {
                 ..Default::default()
             });
 
-        // Renders a GREEN screen
         let mut encoder = self.device.create_command_encoder(&Default::default());
-        // Create the renderpass which will clear the screen.
-
         {
             let mut render_pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: None,
@@ -260,18 +290,13 @@ impl State {
                 occlusion_query_set: None,
             });
 
-            // If you wanted to call any drawing commands, they would go here.
-
             render_pass.set_pipeline(&self.render_pipeline);
-            render_pass.set_vertex_buffer(0, self.vertex_buffer.slice(..));
+            render_pass.set_bind_group(0, &self.aspect_ratio_bind_group, &[]);
             render_pass.set_index_buffer(self.index_buffer.slice(..), wgpu::IndexFormat::Uint16);
-
-            // render_pass.set_bind_group(0, &self.orthographic_bind_group, &[]);
-
+            render_pass.set_vertex_buffer(0, self.vertex_buffer.slice(..));
             render_pass.draw_indexed(0..self.num_indices, 0, 0..1);
-        }
+        } // End the renderpass.
 
-        // Submit the command in the queue to execute
         self.queue.submit([encoder.finish()]);
         self.window.pre_present_notify();
         surface_texture.present();
