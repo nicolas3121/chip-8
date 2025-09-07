@@ -1,17 +1,9 @@
 use bytemuck::{Pod, Zeroable};
+use std::iter;
 use std::sync::Arc;
 use wgpu::{util::DeviceExt, wgc::pipeline};
 
 use winit::window::Window;
-
-#[repr(C)]
-#[derive(Clone, Copy, Pod, Zeroable)]
-struct Sprite {
-    u: [u8; 4], // u32
-    v: [u8; 4], // u32
-    data: [u8; 15],
-    _padding: [u8; 9],
-}
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -50,6 +42,27 @@ const VERTICES: [Vertex; 4] = [
     Vertex::new([1.0, -1.0, 0.0], [1.0, 1.0]),
     Vertex::new([1.0, 1.0, 0.0], [1.0, 0.0]),
 ];
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct SpriteUniform {
+    uv: [u32; 2],
+    // data: [u32; 4],
+}
+
+impl SpriteUniform {
+    fn new(u: u8, v: u8, sprite: &[u8]) -> SpriteUniform {
+        let mut data: [u32; 4] = [0; 4];
+        for (i, row) in sprite.iter().enumerate().rev() {
+            data[i / 4] = data[i / 4] << 8;
+            data[i / 4] |= *row as u32;
+        }
+        Self {
+            uv: [u.into(), v.into()],
+            // data,
+        }
+    }
+}
 
 const INDICES: [u16; 6] = [0, 1, 2, 2, 3, 0];
 
@@ -166,6 +179,7 @@ impl State {
                 label: Some("aspect_ratio_bind_group_layout"),
             });
 
+
         let aspect_ratio_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             layout: &aspect_ratio_bind_group_layout,
             entries: &[wgpu::BindGroupEntry {
@@ -221,14 +235,14 @@ impl State {
             device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
                 label: Some("Storage Texture Render bind group layout"),
                 entries: &[wgpu::BindGroupLayoutEntry {
-                    binding: 0,
-                    visibility: wgpu::ShaderStages::COMPUTE,
-                    ty: wgpu::BindingType::StorageTexture {
-                        access: wgpu::StorageTextureAccess::ReadWrite,
-                        format: wgpu::TextureFormat::R32Uint,
-                        view_dimension: wgpu::TextureViewDimension::D2,
-                    },
-                    count: None,
+                        binding: 0,
+                        visibility: wgpu::ShaderStages::COMPUTE,
+                        ty: wgpu::BindingType::StorageTexture {
+                            access: wgpu::StorageTextureAccess::ReadWrite,
+                            format: wgpu::TextureFormat::R32Uint,
+                            view_dimension: wgpu::TextureViewDimension::D2,
+                        },
+                        count: None,
                 }],
             });
 
@@ -236,8 +250,8 @@ impl State {
             label: None,
             layout: &compute_bind_group_layout,
             entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: wgpu::BindingResource::TextureView(&storage_texture_view),
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(&storage_texture_view),
             }],
         });
 
@@ -405,7 +419,7 @@ impl State {
             });
             compute_pass.set_bind_group(0, &self.compute_bind_group, &[]);
             compute_pass.set_pipeline(&self.compute_pipeline);
-            compute_pass.dispatch_workgroups(8, 4, 1);
+            compute_pass.dispatch_workgroups(1, 2, 1);
         }
         {
             let mut render_pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
