@@ -1,4 +1,4 @@
-use crate::render::State;
+use crate::screen::ScreenState;
 use std::sync::Arc;
 
 use winit::{
@@ -10,7 +10,7 @@ use winit::{
 
 #[derive(Default)]
 pub struct App {
-    state: Option<State>,
+    state: Option<ScreenState>,
 }
 
 impl ApplicationHandler for App {
@@ -22,7 +22,7 @@ impl ApplicationHandler for App {
                 .unwrap(),
         );
 
-        let state = pollster::block_on(State::new(window.clone()));
+        let state = pollster::block_on(ScreenState::new(window.clone()));
         self.state = Some(state);
 
         window.request_redraw();

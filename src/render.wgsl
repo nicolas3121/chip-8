@@ -6,7 +6,7 @@ struct AspectRatioUniform {
 @group(0) @binding(0)
 var texture: texture_storage_2d<r32uint, read>;
 
-@group(1) @binding(0)
+@group(0) @binding(1)
 var<uniform> aspect_ratio: AspectRatioUniform;
 
 struct VertexInput {
