@@ -246,13 +246,13 @@ impl State {
             }],
         });
 
-        let uv: [u32; 2] = [0, 0];
+        let uv: [u32; 2] = [5, 10];
         let uv_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: None,
             contents: bytemuck::cast_slice(&uv),
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
         });
-        let sprite = SpriteUniform::new(0, 0, &SEVEN);
+        let sprite = SpriteUniform::new(0, 0, &TWO);
 
         let sprite: [u32; 4] = sprite.data;
         let sprite_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
