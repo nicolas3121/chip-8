@@ -12,6 +12,22 @@ struct Vertex {
     tex_coord: [f32; 2],
 }
 
+const TWO: [u8; 5] = [
+    0b11110000,
+    0b00010000,
+    0b11110000,
+    0b10000000,
+    0b11110000,
+];
+
+const SEVEN: [u8; 5] = [
+0b11110000,
+0b00010000,
+0b00100000,
+0b01000000,
+0b01000000,
+];
+
 impl Vertex {
     const fn new(pos: [f32; 3], tex_coord: [f32; 2]) -> Vertex {
         Vertex { pos, tex_coord }
@@ -47,7 +63,7 @@ const VERTICES: [Vertex; 4] = [
 #[derive(Clone, Copy, Pod, Zeroable)]
 struct SpriteUniform {
     uv: [u32; 2],
-    // data: [u32; 4],
+    data: [u32; 4],
 }
 
 impl SpriteUniform {
@@ -59,7 +75,7 @@ impl SpriteUniform {
         }
         Self {
             uv: [u.into(), v.into()],
-            // data,
+            data,
         }
     }
 }
@@ -179,7 +195,6 @@ impl State {
                 label: Some("aspect_ratio_bind_group_layout"),
             });
 
-
         let aspect_ratio_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             layout: &aspect_ratio_bind_group_layout,
             entries: &[wgpu::BindGroupEntry {
@@ -231,10 +246,26 @@ impl State {
             }],
         });
 
+        let uv: [u32; 2] = [0, 0];
+        let uv_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: None,
+            contents: bytemuck::cast_slice(&uv),
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+        });
+        let sprite = SpriteUniform::new(0, 0, &SEVEN);
+
+        let sprite: [u32; 4] = sprite.data;
+        let sprite_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: None,
+            contents: bytemuck::cast_slice(&sprite),
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+        });
+
         let compute_bind_group_layout =
             device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
                 label: Some("Storage Texture Render bind group layout"),
-                entries: &[wgpu::BindGroupLayoutEntry {
+                entries: &[
+                    wgpu::BindGroupLayoutEntry {
                         binding: 0,
                         visibility: wgpu::ShaderStages::COMPUTE,
                         ty: wgpu::BindingType::StorageTexture {
@@ -243,16 +274,47 @@ impl State {
                             view_dimension: wgpu::TextureViewDimension::D2,
                         },
                         count: None,
-                }],
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 1,
+                        visibility: wgpu::ShaderStages::COMPUTE,
+                        ty: wgpu::BindingType::Buffer {
+                            ty: wgpu::BufferBindingType::Uniform,
+                            has_dynamic_offset: false,
+                            min_binding_size: None,
+                        },
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 2,
+                        visibility: wgpu::ShaderStages::COMPUTE,
+                        ty: wgpu::BindingType::Buffer {
+                            ty: wgpu::BufferBindingType::Uniform,
+                            has_dynamic_offset: false,
+                            min_binding_size: None,
+                        },
+                        count: None,
+                    },
+                ],
             });
 
         let compute_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: None,
             layout: &compute_bind_group_layout,
-            entries: &[wgpu::BindGroupEntry {
+            entries: &[
+                wgpu::BindGroupEntry {
                     binding: 0,
                     resource: wgpu::BindingResource::TextureView(&storage_texture_view),
-            }],
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: uv_buffer.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: sprite_buffer.as_entire_binding(),
+                },
+            ],
         });
 
         let render_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
