@@ -4,8 +4,6 @@ var texture: texture_storage_2d<r32uint, read_write>;
 var<uniform> uv: vec2<u32>;
 @group(0) @binding(2)
 var<uniform> sprite: vec4<u32>;
-// @group(1) @binding(0)
-// var<uniform> sprite: SpriteUniform;
 
 @compute @workgroup_size(8, 8, 1)
 fn draw_sprite(

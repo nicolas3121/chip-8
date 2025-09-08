@@ -1,5 +1,5 @@
 mod app;
-// mod render;
+mod interpreter;
 mod screen;
 use app::App;
 
