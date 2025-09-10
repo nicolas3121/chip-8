@@ -34,8 +34,8 @@ fn vs_main(
 fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     let size: vec2<u32> = textureDimensions(texture);
     let loadCoord: vec2<i32> = vec2<i32>(
-        i32(in.tex_coord[0] * f32(size.x - 1u)),
-        i32(in.tex_coord[1] * f32(size.y - 1u)),
+        i32(in.tex_coord[0] * f32(size.x)),
+        i32(in.tex_coord[1] * f32(size.y)),
     );
     let value: f32 = f32(textureLoad(texture, loadCoord).x);
     return vec4<f32>(value, 0.0, 0.0, 1.0);

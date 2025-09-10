@@ -90,26 +90,26 @@ impl ScreenState {
         let mut encoder = self.device.create_command_encoder(&Default::default());
         self.compute_state
             .draw_sprite(&mut encoder, &self.queue, uv, sprite);
-        let surface_texture = self.render_state.render(&mut encoder);
         self.queue.submit([encoder.finish()]);
-        self.render_state.window.pre_present_notify();
-        surface_texture.present();
+        self.get_window().request_redraw();
 
         let mut res = 0;
+        let u = uv[0] as usize % TEXTURE_DIMS.0 as usize;
+        let v = uv[1] as usize % TEXTURE_DIMS.1 as usize;
 
         for i in 0..sprite.len() {
-            let y = i + uv[0] as usize;
-            if y >= self.screen.len() {
+            let y = i +  v;
+            if y >= TEXTURE_DIMS.1 as usize {
                 break;
             }
             for j in 0..8 {
-                let x = j + uv[1] as usize;
-                if x >= self.screen[0].len() {
+                let x = j + u;
+                if x >= TEXTURE_DIMS.0 as usize {
                     break;
                 }
                 let pixel = (sprite[i] >> (7 - j)) & 1;
                 res |= self.screen[y][x] & pixel;
-                self.screen[y][x] ^= self.screen[y][x] & pixel
+                self.screen[y][x] ^= pixel
             }
         }
         res
